@@ -7,6 +7,7 @@ import (
 
 	"bot/database"
 	"bot/handlers"
+	"bot/services"
 	"bot/ui"
 
 	"github.com/joho/godotenv"
@@ -14,25 +15,55 @@ import (
 )
 
 func main() {
-	// 1. Load Config
 	if err := godotenv.Load(); err != nil {
 		log.Println("No .env file found, relying on environment variables")
 	}
 
 	token := os.Getenv("TELEGRAM_TOKEN")
+	dbType := os.Getenv("DB_TYPE")
 	dbDSN := os.Getenv("DATABASE_URL")
+	redisURL := os.Getenv("REDIS_URL")
 
-	if token == "" || dbDSN == "" {
-		log.Fatal("TELEGRAM_TOKEN and DATABASE_URL are required")
+	if token == "" {
+		log.Fatal("TELEGRAM_TOKEN is required")
 	}
 
-	// 2. Initialize Database
-	db, err := database.New(dbDSN)
+	// 1. Initialize Database Strategy
+	var store database.Storage
+	var err error
+
+	switch dbType {
+	case "sqlite":
+		if dbDSN == "" { dbDSN = "bot.db" }
+		store, err = database.NewSQLite(dbDSN)
+		log.Printf("Initializing SQLite at %s", dbDSN)
+	default: // Postgres default
+		if dbDSN == "" { log.Fatal("DATABASE_URL is required for Postgres") }
+		store, err = database.NewPostgres(dbDSN)
+		log.Println("Initializing PostgreSQL")
+	}
+
 	if err != nil {
 		log.Fatalf("Failed to connect to database: %v", err)
 	}
-	defer db.Close()
-	log.Println("Database connected.")
+	defer store.Close()
+
+	// 2. Initialize Session Store (Redis or Memory)
+	var sessionStore services.SessionStore
+
+	if redisURL != "" {
+		log.Println("Initializing Redis Session Store...")
+		redisStore, err := database.NewRedisSessionStore(redisURL, 24*time.Hour)
+		if err != nil {
+			log.Fatalf("Failed to connect to Redis: %v", err)
+		}
+		sessionStore = redisStore
+	} else {
+		log.Println("Initializing In-Memory Session Store...")
+		memStore := services.NewMemorySessionStore(1*time.Hour, 10*time.Minute)
+		defer memStore.Stop()
+		sessionStore = memStore
+	}
 
 	// 3. Initialize Bot
 	pref := telebot.Settings{
@@ -47,9 +78,7 @@ func main() {
 
 	// 4. Initialize Components
 	menuBuilder := ui.NewMenuBuilder(b)
-	
-	// Use NewBotHandler to ensure SearchCache is initialized
-	handler := handlers.NewBotHandler(b, db, menuBuilder)
+	handler := handlers.NewBotHandler(b, store, sessionStore, menuBuilder)
 
 	// 5. Register Routes
 	handler.Register()
