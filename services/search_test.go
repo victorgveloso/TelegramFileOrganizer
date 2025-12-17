@@ -3,6 +3,7 @@ package services
 import (
 	"testing"
 	"time"
+	"bot/models"
 )
 
 func TestParseSearchQuery(t *testing.T) {
