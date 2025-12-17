@@ -47,11 +47,9 @@ func main() {
 
 	// 4. Initialize Components
 	menuBuilder := ui.NewMenuBuilder(b)
-	handler := &handlers.BotHandler{
-		Bot:  b,
-		DB:   db,
-		Menu: menuBuilder,
-	}
+	
+	// Use NewBotHandler to ensure SearchCache is initialized
+	handler := handlers.NewBotHandler(b, db, menuBuilder)
 
 	// 5. Register Routes
 	handler.Register()

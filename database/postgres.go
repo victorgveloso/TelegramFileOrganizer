@@ -1,14 +1,12 @@
 package database
 
 import (
-	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"fmt"
 	"io"
 	"log"
-	"strings"
 	"time"
 
 	"bot/models"
@@ -48,14 +46,27 @@ func (db *DB) SaveUser(u *models.User) error {
 }
 
 // SaveFile inserts a file record
-func (db *DB) SaveFile(f *models.File) error {
+// Returns (true, nil) if created, (false, nil) if duplicate, (false, err) on error
+func (db *DB) SaveFile(f *models.File) (bool, error) {
 	query := `
 		INSERT INTO files (telegram_file_id, telegram_unique_id, file_hash, file_name, file_size, mime_type, category, extension, sender_id, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())
-		ON CONFLICT (telegram_unique_id) DO NOTHING;` // Skip duplicates based on Telegram Unique ID
+		ON CONFLICT (telegram_unique_id) DO NOTHING
+		RETURNING id;`
 	
-	_, err := db.Exec(query, f.TelegramFileID, f.TelegramUniqueID, f.Hash, f.Name, f.Size, f.MimeType, f.Category, f.Extension, f.SenderID)
-	return err
+	var id int
+	err := db.QueryRow(query, f.TelegramFileID, f.TelegramUniqueID, f.Hash, f.Name, f.Size, f.MimeType, f.Category, f.Extension, f.SenderID).Scan(&id)
+	
+	if err == sql.ErrNoRows {
+		// No rows returned means conflict (DO NOTHING) triggered
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	
+	f.ID = id
+	return true, nil
 }
 
 // ComputeHash calculates SHA256 from a stream

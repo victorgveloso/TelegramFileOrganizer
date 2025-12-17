@@ -9,7 +9,8 @@ import (
 )
 
 var (
-	sizeRegex = regexp.MustCompile(`size:(>|<)?(\d+)(kb|mb|gb)?`)
+	// Updated regex to support decimals (e.g., 1.5mb)
+	sizeRegex = regexp.MustCompile(`size:(>|<)?(\d+(?:\.\d+)?)(kb|mb|gb)?`)
 	dateRegex = regexp.MustCompile(`date:(\d{4}-\d{2}-\d{2})`)
 	nameRegex = regexp.MustCompile(`name:([^\s]+)`)
 )
@@ -19,28 +20,34 @@ func ParseSearchQuery(query string) models.SearchParams {
 	params := models.SearchParams{}
 	query = strings.ToLower(query)
 
-	// 1. Parse Size (size:>10mb)
+	// 1. Parse Size (size:>1.5mb)
 	if match := sizeRegex.FindStringSubmatch(query); len(match) > 0 {
 		op := match[1]   // > or <
-		val, _ := strconv.ParseInt(match[2], 10, 64)
+		valStr := match[2]
 		unit := match[3] // kb, mb, gb
 
-		bytes := val
+		val, _ := strconv.ParseFloat(valStr, 64)
+		
+		var multiplier float64 = 1
 		switch unit {
 		case "kb":
-			bytes *= 1024
+			multiplier = 1024
 		case "mb":
-			bytes *= 1024 * 1024
+			multiplier = 1024 * 1024
 		case "gb":
-			bytes *= 1024 * 1024 * 1024
+			multiplier = 1024 * 1024 * 1024
 		}
+
+		bytes := int64(val * multiplier)
 
 		if op == ">" {
 			params.SizeMin = &bytes
 		} else if op == "<" {
 			params.SizeMax = &bytes
 		} else {
-			// Approx match (range) logic could go here, defaulting to Max for now
+			// Approx match (range) logic: exact match implies a small window, 
+			// but for simplicity, we treat "size:10mb" as "up to 10mb" in this implementation
+			// or we could define a min/max range around it.
 			params.SizeMax = &bytes
 		}
 		query = strings.Replace(query, match[0], "", 1)
@@ -49,7 +56,7 @@ func ParseSearchQuery(query string) models.SearchParams {
 	// 2. Parse Date (date:2023-01-01)
 	if match := dateRegex.FindStringSubmatch(query); len(match) > 0 {
 		if t, err := time.Parse("2006-01-02", match[1]); err == nil {
-			params.DateFrom = &t // Simple logic: items from this date
+			params.DateFrom = &t 
 		}
 		query = strings.Replace(query, match[0], "", 1)
 	}
